@@ -1,3 +1,4 @@
+const mongoose = require('mongoose');
 const Delivery = require('../models/delivery');
 const Partner = require('../models/deliveryPartner.js');
 
@@ -22,6 +23,9 @@ const createDelivery = async (req, res) => {
 const getDeliveryById = async (req, res) => {
     try {
         const { id } = req.params;
+        if (!mongoose.Types.ObjectId.isValid(id)) {
+            return res.status(400).json({ message: 'Invalid delivery ID' });
+        }
         const delivery = await Delivery.findById(id);
         if (!delivery) {
             return res.status(404).json({ message: 'Delivery not found' });
@@ -68,9 +72,19 @@ const assignDeliveryPartner = async (req, res) => {
         const { id } = req.params;
         const { partnerId } = req.body;
 
+        if (!mongoose.Types.ObjectId.isValid(id)) {
+            return res.status(400).json({ message: 'Invalid delivery ID' });
+        }
+
         if (!partnerId) {
             return res.status(400).json({
                 message: 'partnerId is required'
+            });
+        }
+
+        if (!mongoose.Types.ObjectId.isValid(partnerId)) {
+            return res.status(400).json({
+                message: 'Invalid partner ID'
             });
         }
 
@@ -130,6 +144,9 @@ const updateDeliveryStatus = async (req, res) => {
     try {
         const { id } = req.params;
         const { status } = req.body;
+        if (!mongoose.Types.ObjectId.isValid(id)) {
+            return res.status(400).json({ message: 'Invalid delivery ID' });
+        }
         if (!status) {
             return res.status(400).json({
                 message: 'Status is required'
@@ -153,11 +170,14 @@ const updateDeliveryStatus = async (req, res) => {
             });
         }
         // Check valid status transition
-        if (
-            (delivery.status === 'ASSIGNED' && status !== 'PICKED_UP') ||
-            (delivery.status === 'PICKED_UP' && status !== 'DELIVERED') ||
-            (delivery.status === 'DELIVERED' && status !== 'CANCELLED')
-        ) {
+        const allowedTransitions = {
+            ASSIGNING: ['CANCELLED'],
+            ASSIGNED: ['PICKED_UP', 'CANCELLED'],
+            PICKED_UP: ['DELIVERED'],
+            DELIVERED: [],
+            CANCELLED: []
+        };
+        if (!allowedTransitions[delivery.status]?.includes(status)) {
             return res.status(400).json({
                 message: 'Invalid status transition'
             });
@@ -165,8 +185,11 @@ const updateDeliveryStatus = async (req, res) => {
         // Update delivery status
         delivery.status = status;
         await delivery.save();
-        // If delivered, make rider available again
-        if (status === 'DELIVERED') {
+        // Release the rider once the delivery is finished
+        if (
+            (status === 'DELIVERED' || status === 'CANCELLED') &&
+            delivery.deliveryPartnerId
+        ) {
             await Partner.findByIdAndUpdate(
                 delivery.deliveryPartnerId,
                 {

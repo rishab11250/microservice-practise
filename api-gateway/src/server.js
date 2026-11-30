@@ -50,13 +50,13 @@ app.use(
 
 // Delivery Service
 app.use(
-    "/api/delivery",
+    "/api/deliveries",
     createProxyMiddleware({
         target: process.env.DELIVERY_SERVICE_URL,
         changeOrigin: true,
-        pathRewrite: (path) => `/api/delivery${path}`
+        pathRewrite: (path) => `/api/deliveries${path}`
     })
-)
+);
 
 const PORT = process.env.PORT || 4000;
 

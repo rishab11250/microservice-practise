@@ -22,4 +22,4 @@ const connectRabbitMQ = async ()=>{
 
 const getChannel = ()=>channel;
 
-module.export = {connectRabbitMQ,getChannel,QUEUE};
+module.exports = {connectRabbitMQ,getChannel,QUEUE};
