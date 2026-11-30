@@ -1,45 +1,35 @@
-const amqp = require("amqplib");
+const amqp = require('amqplib');
 
 let channel;
 
-const QUEUE = "order_events";
+const EXCHANGE = 'order_events_exchange';
 
 const connectRabbitMQ = async () => {
     try {
-        const connection =
-            await amqp.connect(
-                process.env.RABBITMQ_URL
-            );
-
-        channel =
-            await connection.createChannel();
-
-        await channel.assertQueue(
-            QUEUE,
-            {
-                durable: true
-            }
+        const connection = await amqp.connect(
+            process.env.RABBITMQ_URL
         );
 
-        console.log(
-            "User Order Service connected to RabbitMQ"
+        channel = await connection.createChannel();
+
+        await channel.assertExchange(
+            EXCHANGE,
+            'fanout',
+            { durable: true }
         );
+
+        console.log('User Order Service connected to RabbitMQ');
+
     } catch (error) {
-        console.error(
-            "RabbitMQ connection failed:",
-            error.message
-        );
-
+        console.error('RabbitMQ connection failed:', error.message);
         process.exit(1);
     }
 };
 
-const getChannel = () => {
-    return channel;
-};
+const getChannel = () => channel;
 
 module.exports = {
     connectRabbitMQ,
     getChannel,
-    QUEUE
+    EXCHANGE
 };

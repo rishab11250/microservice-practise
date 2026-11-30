@@ -1,5 +1,5 @@
 const Delivery = require('../models/delivery');
-const Partner = require('../models/partner');
+const Partner = require('../models/deliveryPartner.js');
 
 // POST /api/deliveries
 
