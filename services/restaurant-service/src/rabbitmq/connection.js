@@ -1,47 +1,142 @@
-const amqp = require('amqplib');
+const amqp = require("amqplib");
 
+let connection;
 let channel;
+let reconnectTimer = null;
+let reconnectDelay = 1000;
+let reconnectHook = null;
 
-const EXCHANGE = 'order_events_exchange';
-const QUEUE = 'restaurant_order_events';
+const EXCHANGE = "order_events_exchange";
+const QUEUE = "restaurant_order_events";
 
-const connectRabbitMQ = async () => {
-    try {
-        const connection = await amqp.connect(
-            process.env.RABBITMQ_URL
-        );
+const setup = async () => {
+  connection = await amqp.connect(
+    process.env.RABBITMQ_URL
+  );
 
-        channel = await connection.createChannel();
+  connection.on(
+    "error",
+    handleConnectionError
+  );
 
-        await channel.assertExchange(
-            EXCHANGE,
-            'fanout',
-            { durable: true }
-        );
+  channel =
+    await connection.createChannel();
 
-        await channel.assertQueue(
-            QUEUE,
-            { durable: true }
-        );
+  channel.on(
+    "error",
+    handleConnectionError
+  );
 
-        await channel.bindQueue(
-            QUEUE,
-            EXCHANGE,
-            ''
-        );
+  await channel.assertExchange(
+    EXCHANGE,
+    "fanout",
+    { durable: true }
+  );
 
-        console.log('Restaurant Service connected to RabbitMQ');
+  await channel.assertQueue(
+    QUEUE,
+    { durable: true }
+  );
 
-    } catch (error) {
-        console.error('RabbitMQ connection failed:', error.message);
-        process.exit(1);
-    }
+  await channel.bindQueue(
+    QUEUE,
+    EXCHANGE,
+    ""
+  );
+
+  reconnectDelay = 1000;
 };
+
+const scheduleReconnect =
+  () => {
+
+    if (reconnectTimer) {
+      return;
+    }
+
+
+    reconnectTimer =
+      setTimeout(
+        async () => {
+
+          reconnectTimer = null;
+
+          try {
+            await setup();
+
+            console.log(
+              "Restaurant Service reconnected to RabbitMQ"
+            );
+
+            if (reconnectHook) {
+              reconnectHook();
+            }
+          } catch (error) {
+            console.error(
+              "RabbitMQ reconnect failed:",
+              error.message
+            );
+
+            scheduleReconnect();
+          }
+        },
+        reconnectDelay
+      );
+
+
+    reconnectDelay =
+      Math.min(
+        reconnectDelay * 2,
+        30000
+      );
+  };
+
+
+const handleConnectionError =
+  (error) => {
+
+    console.error(
+      "RabbitMQ connection error:",
+      error.message
+    );
+
+    scheduleReconnect();
+  };
+
+
+const connectRabbitMQ =
+  async () => {
+
+    try {
+      await setup();
+
+      console.log(
+        "Restaurant Service connected to RabbitMQ"
+      );
+    } catch (error) {
+      console.error(
+        "RabbitMQ connection failed:",
+        error.message
+      );
+
+      throw error;
+    }
+  };
+
+
+const setReconnectHook =
+  (hook) => {
+
+    reconnectHook = hook;
+  };
+
 
 const getChannel = () => channel;
 
+
 module.exports = {
-    connectRabbitMQ,
-    getChannel,
-    QUEUE
+  connectRabbitMQ,
+  getChannel,
+  setReconnectHook,
+  QUEUE
 };

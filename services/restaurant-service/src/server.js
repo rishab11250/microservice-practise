@@ -10,7 +10,8 @@ const connectDB =
   require("./config/db");
 
 const {
-  connectRabbitMQ
+  connectRabbitMQ,
+  setReconnectHook
 } =
   require("./rabbitmq/connection");
 
@@ -79,6 +80,10 @@ const startServer =
       await connectRabbitMQ();
 
       startConsumer();
+
+      setReconnectHook(
+        startConsumer
+      );
 
 
       app.listen(

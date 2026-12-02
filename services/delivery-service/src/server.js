@@ -2,7 +2,7 @@ require('dotenv').config();
 const express = require('express');
 const mongoose = require('mongoose');
 const cors = require('cors');
-const { connectRabbitMQ } = require('./rabbitmq/connection');
+const { connectRabbitMQ, setReconnectHook } = require('./rabbitmq/connection');
 const startConsumer = require('./rabbitmq/consumer');
 
 const connectDB = require('./config/db');
@@ -32,6 +32,7 @@ const startServer = async () => {
         await connectDB();
         await connectRabbitMQ();
         startConsumer();
+        setReconnectHook(startConsumer);
         app.listen(PORT, () => {
             console.log(`Delivery Service running on port ${PORT}`);
         });
