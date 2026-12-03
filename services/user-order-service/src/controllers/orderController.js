@@ -5,6 +5,99 @@ const {
 const publishOrderEvent =
     require("../rabbitmq/publisher");
 
+const restaurantServiceUrl =
+    (process.env.RESTAURANT_SERVICE_URL || "http://localhost:5002")
+        .replace(/\/+$/, "");
+
+const pricingError = (message, statusCode) => {
+    const error = new Error(message);
+    error.statusCode = statusCode;
+    return error;
+};
+
+const calculateOrderPricing = (items, foods) => {
+    const foodsById = new Map(
+        foods.map((food) => [String(food._id), food])
+    );
+    let totalCents = 0;
+
+    const pricedItems = items.map((item) => {
+        if (
+            !item ||
+            typeof item.foodId !== "string" ||
+            !item.foodId.trim() ||
+            !Number.isSafeInteger(item.quantity) ||
+            item.quantity <= 0
+        ) {
+            throw pricingError(
+                "Each item must include a foodId and a positive integer quantity",
+                400
+            );
+        }
+
+        const food = foodsById.get(item.foodId);
+        if (!food) {
+            throw pricingError(
+                "One or more items are unavailable at this restaurant",
+                400
+            );
+        }
+
+        const priceCents = Math.round(Number(food.price) * 100);
+        const itemTotalCents = priceCents * item.quantity;
+        if (
+            !Number.isSafeInteger(priceCents) ||
+            priceCents < 0 ||
+            !Number.isSafeInteger(itemTotalCents) ||
+            !Number.isSafeInteger(totalCents + itemTotalCents)
+        ) {
+            throw pricingError("Restaurant menu contains an invalid item price", 502);
+        }
+
+        totalCents += itemTotalCents;
+        return {
+            foodId: String(food._id),
+            name: food.name,
+            price: priceCents / 100,
+            quantity: item.quantity
+        };
+    });
+
+    return {
+        items: pricedItems,
+        totalAmount: totalCents / 100
+    };
+};
+
+const getStoredOrderTotal = (items) => {
+    if (!Array.isArray(items)) {
+        return null;
+    }
+
+    let totalCents = 0;
+    for (const item of items) {
+        if (!item || typeof item !== "object") {
+            return null;
+        }
+
+        const priceCents = Math.round(Number(item.price) * 100);
+        const itemTotalCents = priceCents * item.quantity;
+        if (
+            !Number.isSafeInteger(priceCents) ||
+            priceCents < 0 ||
+            !Number.isSafeInteger(item.quantity) ||
+            item.quantity <= 0 ||
+            !Number.isSafeInteger(itemTotalCents) ||
+            !Number.isSafeInteger(totalCents + itemTotalCents)
+        ) {
+            return null;
+        }
+
+        totalCents += itemTotalCents;
+    }
+
+    return totalCents / 100;
+};
 
 // CREATE ORDER
 const createOrder = async (
@@ -15,7 +108,6 @@ const createOrder = async (
         const {
             restaurantId,
             items,
-            totalAmount,
             deliveryAddress
         } = req.body;
 
@@ -24,13 +116,69 @@ const createOrder = async (
             !items ||
             !Array.isArray(items) ||
             items.length === 0 ||
-            totalAmount === undefined ||
             !deliveryAddress
         ) {
             return res.status(400).json({
                 message:
-                    "restaurantId, items, totalAmount and deliveryAddress are required"
+                    "restaurantId, items and deliveryAddress are required"
             });
+        }
+
+        let menuResponse;
+        try {
+            menuResponse = await fetch(
+                `${restaurantServiceUrl}/api/restaurants/${encodeURIComponent(restaurantId)}/foods`
+            );
+        } catch (error) {
+            console.error("Restaurant service request failed:", error.message);
+            return res.status(503).json({
+                message: "Restaurant service unavailable"
+            });
+        }
+
+        if (!menuResponse.ok) {
+            if (menuResponse.status === 400) {
+                return res.status(400).json({
+                    message: "Invalid restaurant ID"
+                });
+            }
+
+            console.error(
+                "Restaurant service returned an error:",
+                menuResponse.status
+            );
+            return res.status(502).json({
+                message: "Failed to retrieve restaurant menu"
+            });
+        }
+
+        let menu;
+        try {
+            menu = await menuResponse.json();
+        } catch (error) {
+            console.error("Restaurant service returned invalid JSON:", error.message);
+            return res.status(502).json({
+                message: "Failed to retrieve restaurant menu"
+            });
+        }
+
+        if (!Array.isArray(menu.foods)) {
+            console.error("Restaurant service response did not contain a food list");
+            return res.status(502).json({
+                message: "Failed to retrieve restaurant menu"
+            });
+        }
+
+        let pricedOrder;
+        try {
+            pricedOrder = calculateOrderPricing(items, menu.foods);
+        } catch (error) {
+            if (error.statusCode) {
+                return res.status(error.statusCode).json({
+                    message: error.message
+                });
+            }
+            throw error;
         }
 
         const result =
@@ -41,26 +189,26 @@ const createOrder = async (
           user_id,
           restaurant_id,
           items,
-          total_amount,
           delivery_address
         )
 
         VALUES
-        ($1, $2, $3, $4, $5)
+        ($1, $2, $3, $4)
 
         RETURNING *
         `,
                 [
                     req.user.id,
                     restaurantId,
-                    JSON.stringify(items),
-                    totalAmount,
+                    JSON.stringify(pricedOrder.items),
                     deliveryAddress
                 ]
             );
 
-        const order =
-            result.rows[0];
+        const order = {
+            ...result.rows[0],
+            total_amount: pricedOrder.totalAmount
+        };
 
         publishOrderEvent({
             type: "order.created",
@@ -114,7 +262,6 @@ const getOrders = async (
           id,
           restaurant_id,
           items,
-          total_amount,
           delivery_address,
           status,
           created_at
@@ -131,7 +278,10 @@ const getOrders = async (
 
         res.json({
             orders:
-                result.rows
+                result.rows.map((order) => ({
+                    ...order,
+                    total_amount: getStoredOrderTotal(order.items)
+                }))
         });
 
     } catch (error) {
@@ -158,7 +308,6 @@ const getOrderById =
             id,
             restaurant_id,
             items,
-            total_amount,
             delivery_address,
             status,
             created_at
@@ -185,8 +334,10 @@ const getOrderById =
             }
 
             res.json({
-                order:
-                    result.rows[0]
+                order: {
+                    ...result.rows[0],
+                    total_amount: getStoredOrderTotal(result.rows[0].items)
+                }
             });
 
         } catch (error) {

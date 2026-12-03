@@ -48,8 +48,6 @@ const createTables = async () => {
 
       items JSONB NOT NULL,
 
-      total_amount NUMERIC(10, 2) NOT NULL,
-
       delivery_address TEXT NOT NULL,
 
       status VARCHAR(30)
@@ -58,6 +56,11 @@ const createTables = async () => {
       created_at TIMESTAMP
         DEFAULT CURRENT_TIMESTAMP
     );
+  `);
+
+    await pool.query(`
+    ALTER TABLE orders
+    DROP COLUMN IF EXISTS total_amount;
   `);
 
     console.log("PostgreSQL tables ready");
